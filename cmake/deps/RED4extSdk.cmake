@@ -4,7 +4,7 @@ option(RED4EXT_USE_PCH "" ON)
 FetchContent_Declare(
   RED4ext.SDK
   GIT_REPOSITORY  https://github.com/alphanin9/RED4ext.SDK.git
-  GIT_TAG         66549cd6ae8485a22b83333a0090f559ffcc8ada
+  GIT_TAG         6eea4418c3635524258d856b11399110359c1105
 )
 FetchContent_MakeAvailable(RED4ext.SDK)
 

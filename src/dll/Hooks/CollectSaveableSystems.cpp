@@ -4,9 +4,7 @@
 #include "Hook.hpp"
 #include "stdafx.hpp"
 
-#include <array>
 #include <cstddef>
-#include <cstring>
 
 namespace
 {
@@ -14,24 +12,30 @@ bool isAttached = false;
 
 using GameSystems = RED4ext::DynArray<RED4ext::Handle<RED4ext::IScriptable>>;
 
-// Since 2.51 the systems collection is inlined into this function, which reads the systems from aThis + 0x38.
-uint64_t _GameInstance_SaveSystems(void* aThis, void* a2, void* a3, void* a4, void* a5);
+// Since 2.51 the systems collection is inlined into this function. The only game instance state it reads is the
+// systems array (data and size, at the very start), so the filtered systems are passed through a stand-in object
+// instead of modifying the game instance, which other code may read meanwhile.
+struct SaveSystemsView
+{
+    uint8_t unk00[0x38];
+    GameSystems systemInstances;
+};
+static_assert(offsetof(SaveSystemsView, systemInstances) == offsetof(RED4ext::GameInstance, systemInstances));
+
+uint64_t _GameInstance_SaveSystems(RED4ext::GameInstance* aThis, void* a2, void* a3, void* a4, void* a5);
 Hook<decltype(&_GameInstance_SaveSystems)> GameInstance_SaveSystems(Hashes::GameInstance_SaveSystems,
                                                                     &_GameInstance_SaveSystems);
 
-uint64_t _GameInstance_SaveSystems(void* aThis, void* a2, void* a3, void* a4, void* a5)
+uint64_t _GameInstance_SaveSystems(RED4ext::GameInstance* aThis, void* a2, void* a3, void* a4, void* a5)
 {
-    static constexpr auto SystemsOffset = 0x38;
     static constexpr auto MaxSaveableSystems = 160;
     static constexpr auto PreSaveVFuncIndex = 0x130 / sizeof(uintptr_t);
 
     static RED4ext::UniversalRelocFunc<void (*)()> DefaultPreSaveVFunc(Hashes::IGameSystem_DefaultPreSave);
     static const auto defaultPreSave = reinterpret_cast<uintptr_t>(static_cast<void (*)()>(DefaultPreSaveVFunc));
 
-    auto& allSystems = *reinterpret_cast<GameSystems*>(reinterpret_cast<uintptr_t>(aThis) + SystemsOffset);
-
-    GameSystems saveableSystems;
-    for (const auto& system : allSystems)
+    SaveSystemsView view{};
+    for (const auto& system : aThis->systemInstances)
     {
         if (!system.instance)
             continue;
@@ -41,23 +45,13 @@ uint64_t _GameInstance_SaveSystems(void* aThis, void* a2, void* a3, void* a4, vo
         if (systemVFT[PreSaveVFuncIndex] == defaultPreSave)
             continue;
 
-        saveableSystems.PushBack(system);
+        view.systemInstances.PushBack(system);
 
-        if (saveableSystems.size() == MaxSaveableSystems)
+        if (view.systemInstances.size() == MaxSaveableSystems)
             break;
     }
 
-    // The game only reads the array to collect the systems, so swap it for the duration of the call.
-    std::array<std::byte, sizeof(GameSystems)> backup;
-    std::memcpy(backup.data(), &allSystems, sizeof(GameSystems));
-    std::memcpy(&allSystems, &saveableSystems, sizeof(GameSystems));
-
-    auto result = GameInstance_SaveSystems(aThis, a2, a3, a4, a5);
-
-    std::memcpy(&saveableSystems, &allSystems, sizeof(GameSystems));
-    std::memcpy(&allSystems, backup.data(), sizeof(GameSystems));
-
-    return result;
+    return GameInstance_SaveSystems(reinterpret_cast<RED4ext::GameInstance*>(&view), a2, a3, a4, a5);
 }
 } // namespace
 
